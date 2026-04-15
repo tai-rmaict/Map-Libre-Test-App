@@ -1,3 +1,4 @@
+import { Camera, MapView } from '@maplibre/maplibre-react-native';
 import * as Device from 'expo-device';
 import { Platform, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,6 +9,8 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { WebBadge } from '@/components/web-badge';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+
+const MAP_STYLE_URL = 'https://demotiles.maplibre.org/style.json';
 
 function getDevMenuHint() {
   if (Platform.OS === 'web') {
@@ -37,6 +40,18 @@ export default function HomeScreen() {
           <ThemedText type="title" style={styles.title}>
             Welcome to&nbsp;Expo
           </ThemedText>
+        </ThemedView>
+
+        <ThemedView type="backgroundElement" style={styles.mapWrapper}>
+          {Platform.OS === 'web' ? (
+            <ThemedText type="small" style={styles.mapFallback}>
+              MapLibre is supported on native only. Run this on Android/iOS to view the map.
+            </ThemedText>
+          ) : (
+            <MapView style={styles.map} mapStyle={MAP_STYLE_URL}>
+              <Camera defaultSettings={{ centerCoordinate: [0, 0], zoomLevel: 2 }} />
+            </MapView>
+          )}
         </ThemedView>
 
         <ThemedText type="code" style={styles.code}>
@@ -87,6 +102,21 @@ const styles = StyleSheet.create({
   },
   code: {
     textTransform: 'uppercase',
+  },
+  mapWrapper: {
+    alignSelf: 'stretch',
+    width: '100%',
+    height: 320,
+    borderRadius: Spacing.four,
+    overflow: 'hidden',
+    backgroundColor: '#000',
+  },
+  map: {
+    flex: 1,
+  },
+  mapFallback: {
+    padding: Spacing.four,
+    textAlign: 'center',
   },
   stepContainer: {
     gap: Spacing.three,
