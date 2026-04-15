@@ -1,0 +1,134 @@
+name: Build Expo App
+
+on:
+  push:
+    branches:
+      - "main"
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    name: "Build Expo App"
+    permissions:
+      contents: write
+      packages: write
+      attestations: write
+      id-token: write
+      actions: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js for Expo
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Set up Java (JDK)
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: 36
+          build-tools: '34.0.0'
+
+      - name: Install Dependencies
+        working-directory: .
+        run: |
+          npm install
+
+      - name: Prebuild Android Project
+        working-directory: .
+        run: |
+          npx expo prebuild --platform android --clean
+
+      - name: Decode keystore from secret
+        working-directory: .
+        run: |
+          mkdir -p android/app
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/app/upload.keystore
+      - name: Configure signing
+        working-directory: .
+        run: |
+          echo "MYAPP_UPLOAD_STORE_FILE=upload.keystore" >> android/gradle.properties
+          echo "MYAPP_UPLOAD_STORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> android/gradle.properties
+          echo "MYAPP_UPLOAD_KEY_ALIAS=${{ secrets.ANDROID_KEYSTORE_ALIAS }}" >> android/gradle.properties
+          # Key password = keystore password
+          echo "MYAPP_UPLOAD_KEY_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> android/gradle.properties
+
+      - name: Patch generated Android signing config
+        working-directory: .
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          gradle_path = Path("android/app/build.gradle")
+          content = gradle_path.read_text(encoding="utf-8")
+
+          signing_block = """signingConfigs {
+                  debug {
+                      storeFile file('debug.keystore')
+                      storePassword 'android'
+                      keyAlias 'androiddebugkey'
+                      keyPassword 'android'
+                  }
+                  release {
+                      if (project.hasProperty('MYAPP_UPLOAD_STORE_FILE')) {
+                          storeFile file(MYAPP_UPLOAD_STORE_FILE)
+                          storePassword MYAPP_UPLOAD_STORE_PASSWORD
+                          keyAlias MYAPP_UPLOAD_KEY_ALIAS
+                          keyPassword MYAPP_UPLOAD_KEY_PASSWORD
+                      }
+                  }
+              }
+              buildTypes {"""
+
+          content, replaced_signing = re.subn(
+              r"signingConfigs \{\n[\s\S]*?\n    }\n    buildTypes \{",
+              signing_block,
+              content,
+              count=1,
+          )
+          content, replaced_release = re.subn(
+              r"(buildTypes \{\n[\s\S]*?release \{\n[\s\S]*?)signingConfig signingConfigs\.debug",
+              r"\1signingConfig signingConfigs.release",
+              content,
+              count=1,
+          )
+
+          if replaced_signing != 1 or replaced_release != 1:
+              raise SystemExit(
+                  f"Failed to patch build.gradle (signing={replaced_signing}, release={replaced_release})"
+              )
+
+          gradle_path.write_text(content, encoding="utf-8")
+          PY
+
+      - name: Build Android APK (Release)
+        working-directory: ./android
+        run: |
+          ./gradlew assembleRelease
+
+      - name: Upload Expo APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: expo-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 7
+
+      - name: Create GitHub Release and Upload APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-release-${{ github.run_number }}
+          name: Android APK Release ${{ github.run_number }}
+          files: android/app/build/outputs/apk/release/app-release.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
